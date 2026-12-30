@@ -1,20 +1,20 @@
 # llm-gateway
 
-Proxy LLM berbasis Rust yang kompatibel dengan format OpenAI Chat Completions. Dibangun bertahap berdasarkan [docs/PRD.pdf](docs/PRD.pdf) dan keputusan desain di [docs/DECISIONS.md](docs/DECISIONS.md).
+Proxy LLM berbasis Rust yang kompatibel dengan format OpenAI Chat Completions. Dibangun berdasarkan [docs/PRD.pdf](docs/PRD.pdf) dan keputusan desain di [docs/DECISIONS.md](docs/DECISIONS.md).
 
-## Status Saat Ini: Milestone 3 (M3 — P1)
+## Status: Milestone 1–5 Selesai (P0, P1, P2)
 
-Yang sudah tersedia:
-- `GET /health` (tanpa auth)
-- `GET /v1/models` (wajib Bearer key)
-- `GET /v1/stats` (wajib Bearer key; total request, `total_cost_usd` nullable + `unknown_cost_requests`, p50/p95 latensi, error rate, cache hit rate — khusus data milik API key peminta)
-- `POST /v1/chat/completions` **non-streaming dan streaming SSE** (`stream=true`, diakhiri `data: [DONE]`, batal request upstream otomatis saat klien putus)
-- **Fallback & retry terbatas (F6)**: tiap target fallback memiliki `provider`, `upstream_model`, dan harga sendiri; batas waktu total per request (`total_request_timeout_ms`); menghormati header `Retry-After` dan menambahkan jitter pada backoff; tidak pindah provider setelah stream mulai terkirim; 4xx non-429 tidak di-retry
-- **Rate limit (F7)**: in-memory token bucket per `api_key_hash`, batas `requests_per_minute` di config (429 + header `Retry-After` jika melebihi batas). *Catatan: hanya untuk single instance dan reset saat restart.*
-- Trait `Provider` dengan adapter **mock**, **Ollama**, dan **Gemini**
-- Usage logging ke **PostgreSQL** via SQLx + migration otomatis (`migrations/0001_create_requests.sql`)
-- Autentikasi multi-key lewat `GATEWAY_KEYS` (SHA-256 hash, perbandingan constant-time, minimal 32 byte per key)
-- Graceful shutdown (Ctrl+C / SIGTERM), `Dockerfile`, dan `docker-compose.yml`
+Fitur yang tersedia:
+- **F1 Chat completions**: `POST /v1/chat/completions` kompatibel OpenAI, validasi 400, batas body 1 MB
+- **F2 Streaming SSE**: `stream=true` meneruskan chunk segera dan diakhiri `data: [DONE]`; klien putus membatalkan request upstream
+- **F3 Routing model**: `GET /v1/models` dan pemetaan alias di `config.toml`; alias tak dikenal mendapat 404
+- **F4 Autentikasi**: multi-key lewat `GATEWAY_KEYS` (dipisah koma, minimal 32 byte), disimpan & di-log hanya sebagai hash SHA-256 dengan perbandingan constant-time
+- **F5 Logging pemakaian**: tabel `requests` di PostgreSQL via SQLx + migration otomatis (`migrations/0001_create_requests.sql`); `cost_usd` bernilai `null` jika harga tidak diketahui
+- **F6 Fallback & retry**: tiap target fallback punya `provider`, `upstream_model`, dan harga sendiri; batas waktu total `total_request_timeout_ms`; menghormati header `Retry-After` + jitter; tidak fallback setelah stream mulai terkirim; 4xx non-429 tidak di-retry
+- **F7 Rate limit**: in-memory token bucket per `api_key_hash` (`requests_per_minute` di config), mengembalikan 429 + `Retry-After`. *Catatan: hanya untuk single instance dan reset saat restart.*
+- **F8 Semantic cache**: Qdrant REST API dengan embedding provider dari config (`mock` deterministik untuk test/CI, `ollama` untuk demo). **Default mati** sampai threshold dievaluasi. Collection terpisah per model & dimensi embedding. Fail-open jika Qdrant/embedding gagal. Bisa dimatikan per request dengan header `X-Cache: off`.
+- **F9 Statistik**: `GET /v1/stats` khusus data milik API key peminta (`total_requests`, `total_cost_usd` nullable + `unknown_cost_requests`, `p50_latency_ms`, `p95_latency_ms`, `error_rate`, `cache_hit_rate`)
+- **F10 Evaluasi CLI**: `cargo run --bin eval -- --url http://127.0.0.1:8080 --api-key <KEY> --dataset eval/dataset.jsonl --models fast`
 
 ## Cara Menjalankan
 
@@ -30,7 +30,7 @@ Yang sudah tersedia:
    cargo run
    ```
 
-### Dengan Docker Compose (PostgreSQL + Gateway)
+### Dengan Docker Compose (PostgreSQL + Qdrant + Gateway)
 ```bash
 docker compose up --build
 ```
@@ -50,12 +50,32 @@ curl -X POST http://127.0.0.1:8080/v1/chat/completions \
   -H "Content-Type: application/json" \
   -d '{"model":"fast","stream":false,"messages":[{"role":"user","content":"Halo"}]}'
 
-# Chat completions streaming SSE (mock provider)
+# Bypass semantic cache per request
+curl -X POST http://127.0.0.1:8080/v1/chat/completions \
+  -H "Authorization: Bearer <GATEWAY_KEY>" \
+  -H "X-Cache: off" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"fast","stream":false,"messages":[{"role":"user","content":"Halo"}]}'
+
+# Streaming SSE
 curl -N -X POST http://127.0.0.1:8080/v1/chat/completions \
   -H "Authorization: Bearer <GATEWAY_KEY>" \
   -H "Content-Type: application/json" \
   -d '{"model":"fast","stream":true,"messages":[{"role":"user","content":"Halo"}]}'
+
+# Statistik milik API key peminta
+curl -H "Authorization: Bearer <GATEWAY_KEY>" http://127.0.0.1:8080/v1/stats
 ```
+
+## Hasil Benchmark Nyata
+
+Diukur dengan `cargo test --test m5_benchmark -- --nocapture` (in-process Axum router, mock provider tanpa delay, cache mati, debug build):
+
+| Skenario | Total Request | Error | p50 | p95 | Target PRD |
+| :--- | ---: | ---: | ---: | ---: | :--- |
+| 100 request bersamaan (`mock`) | 100 | 0 | `0.056 ms` | `0.135 ms` | p95 < 20 ms, 0 error |
+
+*Catatan: pengukuran dilakukan secara in-process (tanpa overhead socket TCP/HTTP eksternal).*
 
 ## Pengujian
 
@@ -64,8 +84,3 @@ cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test
 ```
-
-## Catatan Keamanan & Keterbatasan
-- Secret hanya lewat environment variable; isi prompt tidak dicatat ke log.
-- Plaintext API key tidak pernah disimpan atau di-log (hanya hash SHA-256).
-- Fallback/retry, rate limit, dan `/v1/stats` akan dikerjakan di M3.

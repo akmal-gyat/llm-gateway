@@ -5,7 +5,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use axum::Json;
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{Extension, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use futures::StreamExt;
@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::AppState;
+use crate::cache::build_cache_context;
 use crate::error::ApiError;
 use crate::middleware::auth::AuthContext;
 use crate::providers::{ChatMessage, Provider, ProviderError, ProviderRequest};
@@ -91,6 +92,7 @@ struct ChatChunkDelta {
 pub async fn chat_completions(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthContext>,
+    headers: HeaderMap,
     payload: Result<Json<ChatCompletionRequest>, JsonRejection>,
 ) -> Result<Response, ApiError> {
     let request_id = auth.request_id.clone();
@@ -146,6 +148,68 @@ pub async fn chat_completions(
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
+
+    let cache_bypass = headers
+        .get("x-cache")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.trim().eq_ignore_ascii_case("off"));
+
+    let cache_ctx = if !req.stream && !cache_bypass && state.cache.is_enabled() {
+        Some(build_cache_context(
+            &auth.api_key_hash,
+            &req.model,
+            &req.messages,
+            req.temperature,
+            req.max_tokens,
+        ))
+    } else {
+        None
+    };
+
+    if let Some((ref prompt, ref ctx)) = cache_ctx
+        && let Some(hit) = state.cache.lookup(prompt, ctx).await
+    {
+        state
+            .usage_logger
+            .log(UsageRecord {
+                id: record_id,
+                api_key_hash: auth.api_key_hash.clone(),
+                model_alias: req.model.clone(),
+                provider: "cache".to_string(),
+                upstream_model: model_cfg.upstream_model.clone(),
+                prompt_tokens: Some(0),
+                completion_tokens: Some(0),
+                cost_usd: Some(0.0),
+                latency_ms: started.elapsed().as_millis() as i64,
+                ttft_ms: None,
+                status: 200,
+                error_type: None,
+                cache_hit: true,
+                fallback_used: false,
+            })
+            .await;
+
+        return Ok(Json(ChatCompletionResponse {
+            id: format!("chatcmpl-{request_id}"),
+            object: "chat.completion",
+            created,
+            model: req.model,
+            choices: vec![ChatChoice {
+                index: 0,
+                message: ChatMessage {
+                    role: "assistant".to_string(),
+                    content: hit.content,
+                },
+                finish_reason: hit.finish_reason,
+            }],
+            usage: UsageStats {
+                prompt_tokens: 0,
+                completion_tokens: 0,
+                total_tokens: 0,
+            },
+        })
+        .into_response());
+    }
 
     if req.stream {
         let mut last_err: Option<(ProviderError, String, String)> = None;
@@ -529,6 +593,13 @@ pub async fn chat_completions(
             fallback_used,
         })
         .await;
+
+    if let Some((ref prompt, ref ctx)) = cache_ctx {
+        state
+            .cache
+            .store(prompt, ctx, &result.content, &result.finish_reason)
+            .await;
+    }
 
     Ok(Json(ChatCompletionResponse {
         id: format!("chatcmpl-{request_id}"),

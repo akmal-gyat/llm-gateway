@@ -7,9 +7,10 @@ use http_body_util::BodyExt;
 use serde_json::json;
 use tower::ServiceExt;
 
+use llm_gateway::cache::SemanticCache;
 use llm_gateway::config::{
-    AppConfig, HashedApiKey, ModelConfig, ProviderConfig, RateLimitConfig, RetryConfig,
-    ServerConfig,
+    AppConfig, CacheConfig, HashedApiKey, ModelConfig, ProviderConfig, RateLimitConfig,
+    RetryConfig, ServerConfig,
 };
 use llm_gateway::middleware::rate_limit::RateLimiter;
 use llm_gateway::usage::UsageLogger;
@@ -50,6 +51,7 @@ fn stream_test_app(simulate_stream_drop: bool) -> axum::Router {
         },
         rate_limit: RateLimitConfig::default(),
         retry: RetryConfig::default(),
+        cache: CacheConfig::default(),
         providers,
         models,
     };
@@ -61,6 +63,7 @@ fn stream_test_app(simulate_stream_drop: bool) -> axum::Router {
         api_keys: Arc::new(vec![HashedApiKey::from_raw(TEST_KEY)]),
         usage_logger: UsageLogger::noop(),
         rate_limiter: RateLimiter::new(60),
+        cache: SemanticCache::disabled(),
     };
 
     build_router(state)
