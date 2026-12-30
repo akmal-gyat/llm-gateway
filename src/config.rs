@@ -18,8 +18,88 @@ pub struct AppConfig {
     pub rate_limit: RateLimitConfig,
     #[serde(default)]
     pub retry: RetryConfig,
+    #[serde(default)]
+    pub cache: CacheConfig,
     pub providers: HashMap<String, ProviderConfig>,
     pub models: HashMap<String, ModelConfig>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct CacheConfig {
+    /// Disabled by default until similarity threshold is evaluated (per docs/DECISIONS.md).
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_qdrant_url")]
+    pub qdrant_url: String,
+    #[serde(default = "default_collection_prefix")]
+    pub collection_prefix: String,
+    #[serde(default = "default_embedding_provider")]
+    pub embedding_provider: String,
+    #[serde(default = "default_embedding_model")]
+    pub embedding_model: String,
+    #[serde(default = "default_embedding_dim")]
+    pub embedding_dim: usize,
+    #[serde(default = "default_ollama_embed_url")]
+    pub embedding_base_url: String,
+    #[serde(default = "default_similarity_threshold")]
+    pub similarity_threshold: f32,
+    #[serde(default = "default_cache_ttl_secs")]
+    pub ttl_secs: u64,
+    #[serde(default = "default_cache_timeout_ms")]
+    pub timeout_ms: u64,
+}
+
+impl Default for CacheConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            qdrant_url: default_qdrant_url(),
+            collection_prefix: default_collection_prefix(),
+            embedding_provider: default_embedding_provider(),
+            embedding_model: default_embedding_model(),
+            embedding_dim: default_embedding_dim(),
+            embedding_base_url: default_ollama_embed_url(),
+            similarity_threshold: default_similarity_threshold(),
+            ttl_secs: default_cache_ttl_secs(),
+            timeout_ms: default_cache_timeout_ms(),
+        }
+    }
+}
+
+fn default_qdrant_url() -> String {
+    "http://127.0.0.1:6333".to_string()
+}
+
+fn default_collection_prefix() -> String {
+    "llm_gateway_cache".to_string()
+}
+
+fn default_embedding_provider() -> String {
+    "mock".to_string()
+}
+
+fn default_embedding_model() -> String {
+    "mock-embed-v1".to_string()
+}
+
+fn default_embedding_dim() -> usize {
+    64
+}
+
+fn default_ollama_embed_url() -> String {
+    "http://127.0.0.1:11434".to_string()
+}
+
+fn default_similarity_threshold() -> f32 {
+    0.92
+}
+
+fn default_cache_ttl_secs() -> u64 {
+    3600
+}
+
+fn default_cache_timeout_ms() -> u64 {
+    2000
 }
 
 #[derive(Debug, Clone, Deserialize)]

@@ -11,9 +11,10 @@ use serde_json::{Value, json};
 use tokio::sync::Mutex;
 use tower::ServiceExt;
 
+use llm_gateway::cache::SemanticCache;
 use llm_gateway::config::{
-    AppConfig, FallbackTarget, HashedApiKey, ModelConfig, ProviderConfig, RateLimitConfig,
-    RetryConfig, ServerConfig,
+    AppConfig, CacheConfig, FallbackTarget, HashedApiKey, ModelConfig, ProviderConfig,
+    RateLimitConfig, RetryConfig, ServerConfig,
 };
 use llm_gateway::middleware::rate_limit::RateLimiter;
 use llm_gateway::providers::{
@@ -162,6 +163,7 @@ fn build_mock_app(
             initial_backoff_ms: 1,
             total_request_timeout_ms: 5000,
         },
+        cache: CacheConfig::default(),
         providers,
         models,
     };
@@ -177,6 +179,7 @@ fn build_mock_app(
         ]),
         usage_logger: logger.clone(),
         rate_limiter: RateLimiter::new(requests_per_minute),
+        cache: SemanticCache::disabled(),
     };
 
     (build_router(state), logger)
@@ -367,6 +370,7 @@ async fn timeout_retries_max_retries_then_falls_back_with_backup_model() {
             initial_backoff_ms: 1,
             total_request_timeout_ms: 5000,
         },
+        cache: CacheConfig::default(),
         providers: HashMap::new(),
         models,
     };
@@ -377,6 +381,7 @@ async fn timeout_retries_max_retries_then_falls_back_with_backup_model() {
         api_keys: Arc::new(vec![HashedApiKey::from_raw(TEST_KEY_A)]),
         usage_logger: UsageLogger::in_memory(),
         rate_limiter: RateLimiter::new(60),
+        cache: SemanticCache::disabled(),
     };
 
     let app = build_router(state);
@@ -487,6 +492,7 @@ async fn streaming_fallback_before_first_chunk_but_not_mid_stream() {
             initial_backoff_ms: 1,
             total_request_timeout_ms: 5000,
         },
+        cache: CacheConfig::default(),
         providers: HashMap::new(),
         models,
     };
@@ -497,6 +503,7 @@ async fn streaming_fallback_before_first_chunk_but_not_mid_stream() {
         api_keys: Arc::new(vec![HashedApiKey::from_raw(TEST_KEY_A)]),
         usage_logger: UsageLogger::in_memory(),
         rate_limiter: RateLimiter::new(60),
+        cache: SemanticCache::disabled(),
     };
     let app = build_router(state);
 

@@ -7,6 +7,7 @@ use tokio::net::TcpListener;
 use tracing::{error, info, warn};
 use tracing_subscriber::EnvFilter;
 
+use llm_gateway::cache::SemanticCache;
 use llm_gateway::config::{AppConfig, parse_api_keys};
 use llm_gateway::middleware::rate_limit::RateLimiter;
 use llm_gateway::usage::UsageLogger;
@@ -89,6 +90,21 @@ async fn main() {
         }
     };
 
+    let cache = match SemanticCache::from_config(&config.cache) {
+        Ok(c) => {
+            if c.is_enabled() {
+                info!("semantic cache enabled (collection: {})", c.collection());
+            } else {
+                info!("semantic cache disabled (default)");
+            }
+            c
+        }
+        Err(err) => {
+            warn!("semantic cache disabled due to init error: {err}");
+            SemanticCache::disabled()
+        }
+    };
+
     let key_count = api_keys.len();
     let rate_limiter = RateLimiter::new(config.rate_limit.requests_per_minute);
     let state = AppState {
@@ -97,6 +113,7 @@ async fn main() {
         api_keys: Arc::new(api_keys),
         usage_logger,
         rate_limiter,
+        cache,
     };
 
     let app = build_router(state);

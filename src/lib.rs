@@ -1,3 +1,4 @@
+pub mod cache;
 pub mod config;
 pub mod error;
 pub mod middleware;
@@ -14,6 +15,7 @@ use axum::extract::DefaultBodyLimit;
 use axum::middleware::from_fn_with_state;
 use axum::routing::{get, post};
 
+use cache::SemanticCache;
 use config::{AppConfig, HashedApiKey, ProviderConfig};
 use middleware::rate_limit::RateLimiter;
 use providers::gemini::GeminiProvider;
@@ -30,6 +32,7 @@ pub struct AppState {
     pub api_keys: Arc<Vec<HashedApiKey>>,
     pub usage_logger: UsageLogger,
     pub rate_limiter: RateLimiter,
+    pub cache: SemanticCache,
 }
 
 /// Builds provider adapter instances from configuration.
