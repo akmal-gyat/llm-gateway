@@ -1,0 +1,59 @@
+# llm-gateway example configuration
+# Copy to config.toml and adjust as needed.
+# Secrets (API keys) MUST come from environment variables, never this file.
+# Price check date: 2026-12-30. Unknown prices are omitted or set to null (never guessed).
+
+[server]
+host = "127.0.0.1"
+port = 8080
+max_body_bytes = 1048576 # 1 MB
+default_timeout_ms = 30000
+
+[rate_limit]
+# Single-instance in-memory token bucket per API key hash (resets on restart)
+requests_per_minute = 60
+
+[retry]
+max_retries = 1
+initial_backoff_ms = 100
+total_request_timeout_ms = 30000
+
+[providers.mock]
+type = "mock"
+delay_ms = 0
+simulate_status = 200
+simulate_stream_drop = false
+default_response = "Hello from mock provider."
+
+[providers.ollama]
+type = "ollama"
+base_url = "http://127.0.0.1:11434"
+timeout_ms = 60000
+
+# Optional Gemini provider (uncomment when GEMINI_API_KEY is set in .env)
+# [providers.gemini]
+# type = "gemini"
+# base_url = "https://generativelanguage.googleapis.com"
+# api_key_env = "GEMINI_API_KEY"
+# timeout_ms = 60000
+
+# Model aliases exposed by GET /v1/models and POST /v1/chat/completions
+[models.fast]
+provider = "mock"
+upstream_model = "mock-fast"
+input_price_per_1m_usd = 0.0
+output_price_per_1m_usd = 0.0
+# Optional fallback target with its own provider, upstream_model, and pricing:
+# [[models.fast.fallbacks]]
+# provider = "ollama"
+# upstream_model = "llama3.2:1b"
+# input_price_per_1m_usd =
+# output_price_per_1m_usd =
+
+[models.local-small]
+provider = "ollama"
+# Small lightweight model from official Ollama library (checked 2026-12-30)
+upstream_model = "llama3.2:1b"
+# Local inference pricing depends on your hardware; left unset (null)
+# input_price_per_1m_usd =
+# output_price_per_1m_usd =
