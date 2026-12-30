@@ -594,3 +594,77 @@ async fn stats_are_isolated_per_api_key() {
     assert_eq!(body_b["total_requests"], 0);
     assert!(body_b["total_cost_usd"].is_null());
 }
+
+#[tokio::test]
+async fn total_request_timeout_stops_retries_and_returns_504() {
+    let mut providers = HashMap::new();
+    providers.insert(
+        "slow".to_string(),
+        ProviderConfig::Mock {
+            delay_ms: 200,
+            simulate_status: 200,
+            simulate_stream_drop: false,
+            default_response: "too slow".to_string(),
+        },
+    );
+
+    let mut models = HashMap::new();
+    models.insert(
+        "fast".to_string(),
+        ModelConfig {
+            provider: "slow".to_string(),
+            upstream_model: "slow-model".to_string(),
+            fallbacks: vec![],
+            input_price_per_1m_usd: Some(0.0),
+            output_price_per_1m_usd: Some(0.0),
+        },
+    );
+
+    let config = AppConfig {
+        server: ServerConfig {
+            host: "127.0.0.1".to_string(),
+            port: 0,
+            max_body_bytes: 1024 * 1024,
+            default_timeout_ms: 5000,
+        },
+        rate_limit: RateLimitConfig::default(),
+        retry: RetryConfig {
+            max_retries: 3,
+            initial_backoff_ms: 50,
+            total_request_timeout_ms: 50,
+        },
+        cache: CacheConfig::default(),
+        providers,
+        models,
+    };
+
+    let built_providers = build_providers(&config).expect("mock provider should build");
+    let state = AppState {
+        config: Arc::new(config),
+        providers: Arc::new(built_providers),
+        api_keys: Arc::new(vec![HashedApiKey::from_raw(TEST_KEY_A)]),
+        usage_logger: UsageLogger::in_memory(),
+        rate_limiter: RateLimiter::new(60),
+        cache: SemanticCache::disabled(),
+    };
+
+    let app = build_router(state);
+    let resp = app
+        .oneshot(
+            Request::post("/v1/chat/completions")
+                .header("authorization", format!("Bearer {TEST_KEY_A}"))
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({
+                        "model": "fast",
+                        "messages": [{"role": "user", "content": "Halo"}]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(resp.status(), StatusCode::GATEWAY_TIMEOUT);
+}
